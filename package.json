@@ -1,0 +1,28 @@
+{
+  "name": "agent-memory",
+  "version": "1.0.0",
+  "description": "Vector memory store for coding agents — ChromaDB + local embeddings",
+  "type": "module",
+  "main": "dist/MCPServer.js",
+  "scripts": {
+    "build": "tsc",
+    "start": "node dist/MCPServer.js",
+    "rest": "node dist/RestServer.js",
+    "example": "ts-node --esm example.ts",
+    "ui": "kill $(lsof -ti:3456) 2>/dev/null; python3 ui/server.py",
+    "ui:open": "kill $(lsof -ti:3456) 2>/dev/null; python3 ui/server.py & sleep 1 && open http://localhost:3456",
+    "ui:stop": "kill $(lsof -ti:3456) 2>/dev/null && echo 'UI server stopped' || echo 'No server running on port 3456'",
+    "dev": "kill $(lsof -ti:3456,3457) 2>/dev/null; node dist/RestServer.js & python3 ui/server.py & sleep 1 && open http://localhost:3456"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.29.0",
+    "@xenova/transformers": "^2.17.2",
+    "chromadb": "^1.9.2",
+    "chromadb-default-embed": "^2.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "ts-node": "^10.9.2",
+    "typescript": "^5.4.0"
+  }
+}

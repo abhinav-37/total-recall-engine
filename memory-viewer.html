@@ -1,0 +1,914 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Agent Memory Viewer</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@400;500;600;700&family=Fira+Sans:wght@300;400;500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg:        #0F172A;
+      --surface:   #1E293B;
+      --surface2:  #334155;
+      --border:    #475569;
+      --text:      #F8FAFC;
+      --muted:     #94A3B8;
+      --green:     #22C55E;
+      --green-dim: #16A34A;
+      --blue:      #38BDF8;
+      --purple:    #A78BFA;
+      --amber:     #FBBF24;
+      --red:       #F87171;
+      --radius:    10px;
+      --transition: 180ms ease;
+    }
+
+    html { scroll-behavior: smooth; }
+
+    body {
+      font-family: 'Fira Sans', sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      font-size: 15px;
+      line-height: 1.6;
+    }
+
+    nav {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      background: rgba(15, 23, 42, 0.88);
+      backdrop-filter: blur(12px);
+      border-bottom: 1px solid var(--surface2);
+      padding: 0 24px;
+      height: 60px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .nav-brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-family: 'Fira Code', monospace;
+      font-weight: 600;
+      font-size: 15px;
+      color: var(--green);
+    }
+
+    .nav-actions { display: flex; align-items: center; gap: 12px; }
+
+    .badge {
+      font-family: 'Fira Code', monospace;
+      font-size: 11px;
+      padding: 3px 10px;
+      border-radius: 20px;
+      background: var(--surface2);
+      color: var(--muted);
+      border: 1px solid var(--border);
+    }
+    .badge.online  { color: var(--green);  border-color: var(--green);  background: rgba(34,197,94,0.08); }
+    .badge.error   { color: var(--red);    border-color: var(--red);    background: rgba(248,113,113,0.08); }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 7px 14px;
+      border-radius: var(--radius);
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      font-family: 'Fira Sans', sans-serif;
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background var(--transition), border-color var(--transition), color var(--transition);
+    }
+    .btn:hover { background: var(--surface2); border-color: var(--green); color: var(--green); }
+    .btn:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
+    .btn-primary { background: var(--green); border-color: var(--green); color: #0F172A; font-weight: 600; }
+    .btn-primary:hover { background: var(--green-dim); border-color: var(--green-dim); color: #fff; }
+
+    .container { max-width: 1280px; margin: 0 auto; padding: 0 24px; }
+
+    .stats-bar {
+      display: flex;
+      gap: 16px;
+      padding: 20px 0;
+      flex-wrap: wrap;
+    }
+
+    .stat-card {
+      flex: 1;
+      min-width: 140px;
+      background: var(--surface);
+      border: 1px solid var(--surface2);
+      border-radius: var(--radius);
+      padding: 16px 20px;
+      transition: border-color var(--transition);
+    }
+    .stat-card:hover { border-color: var(--green); }
+
+    .stat-label {
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--muted);
+      margin-bottom: 6px;
+    }
+
+    .stat-value {
+      font-family: 'Fira Code', monospace;
+      font-size: 26px;
+      font-weight: 700;
+      color: var(--green);
+      text-shadow: 0 0 12px rgba(34,197,94,0.3);
+    }
+
+    .toolbar {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 16px 0;
+      flex-wrap: wrap;
+    }
+
+    .search-wrap { position: relative; flex: 1; min-width: 200px; }
+    .search-wrap svg {
+      position: absolute;
+      left: 12px;
+      top: 50%;
+      transform: translateY(-50%);
+      color: var(--muted);
+      pointer-events: none;
+    }
+
+    .search-input {
+      width: 100%;
+      padding: 9px 12px 9px 38px;
+      background: var(--surface);
+      border: 1px solid var(--surface2);
+      border-radius: var(--radius);
+      color: var(--text);
+      font-family: 'Fira Sans', sans-serif;
+      font-size: 14px;
+      transition: border-color var(--transition);
+    }
+    .search-input::placeholder { color: var(--muted); }
+    .search-input:focus { outline: none; border-color: var(--green); }
+
+    .filter-select {
+      padding: 9px 12px;
+      background: var(--surface);
+      border: 1px solid var(--surface2);
+      border-radius: var(--radius);
+      color: var(--text);
+      font-family: 'Fira Sans', sans-serif;
+      font-size: 14px;
+      cursor: pointer;
+      transition: border-color var(--transition);
+    }
+    .filter-select:focus { outline: none; border-color: var(--green); }
+
+    .main-layout {
+      display: grid;
+      grid-template-columns: 220px 1fr;
+      gap: 20px;
+      padding-bottom: 40px;
+    }
+    @media (max-width: 768px) { .main-layout { grid-template-columns: 1fr; } }
+
+    .sidebar { position: sticky; top: 80px; height: fit-content; }
+
+    .sidebar-title {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.1em;
+      color: var(--muted);
+      padding: 0 0 10px 0;
+      border-bottom: 1px solid var(--surface2);
+      margin-bottom: 10px;
+    }
+
+    .collection-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 9px 12px;
+      border-radius: 8px;
+      cursor: pointer;
+      transition: background var(--transition), color var(--transition);
+      font-size: 13px;
+      color: var(--muted);
+      border: 1px solid transparent;
+      margin-bottom: 4px;
+    }
+    .collection-item:hover { background: var(--surface); color: var(--text); }
+    .collection-item.active { background: var(--surface); color: var(--green); border-color: var(--surface2); }
+
+    .collection-name {
+      font-family: 'Fira Code', monospace;
+      font-size: 12px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      max-width: 130px;
+    }
+
+    .collection-count {
+      font-family: 'Fira Code', monospace;
+      font-size: 11px;
+      background: var(--surface2);
+      padding: 2px 7px;
+      border-radius: 10px;
+      flex-shrink: 0;
+    }
+
+    .memories-grid { display: flex; flex-direction: column; gap: 12px; }
+
+    .memory-card {
+      background: var(--surface);
+      border: 1px solid var(--surface2);
+      border-radius: var(--radius);
+      padding: 20px;
+      transition: border-color var(--transition), box-shadow var(--transition);
+      cursor: pointer;
+    }
+    .memory-card:hover {
+      border-color: var(--green);
+      box-shadow: 0 0 0 1px rgba(34,197,94,0.1), 0 4px 20px rgba(0,0,0,0.3);
+    }
+    .memory-card:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
+
+    .memory-header {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 10px;
+    }
+
+    .memory-key {
+      font-family: 'Fira Code', monospace;
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--green);
+      text-shadow: 0 0 8px rgba(34,197,94,0.2);
+    }
+
+    .confidence-bar {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-family: 'Fira Code', monospace;
+      font-size: 11px;
+      color: var(--muted);
+      flex-shrink: 0;
+    }
+
+    .confidence-track {
+      width: 50px;
+      height: 4px;
+      background: var(--surface2);
+      border-radius: 2px;
+      overflow: hidden;
+    }
+
+    .confidence-fill {
+      height: 100%;
+      border-radius: 2px;
+    }
+    .confidence-fill.high { background: var(--green); }
+    .confidence-fill.mid  { background: var(--amber); }
+    .confidence-fill.low  { background: var(--red); }
+
+    .memory-value {
+      font-size: 14px;
+      color: var(--text);
+      line-height: 1.65;
+      margin-bottom: 14px;
+      display: -webkit-box;
+      -webkit-line-clamp: 3;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+
+    .memory-footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .tags-wrap { display: flex; flex-wrap: wrap; gap: 6px; }
+
+    .tag {
+      font-family: 'Fira Code', monospace;
+      font-size: 11px;
+      padding: 3px 9px;
+      border-radius: 20px;
+      background: rgba(56,189,248,0.1);
+      color: var(--blue);
+      border: 1px solid rgba(56,189,248,0.2);
+    }
+
+    .memory-date {
+      font-family: 'Fira Code', monospace;
+      font-size: 11px;
+      color: var(--muted);
+    }
+
+    .repo-chip {
+      font-family: 'Fira Code', monospace;
+      font-size: 11px;
+      padding: 3px 9px;
+      border-radius: 20px;
+      background: rgba(167,139,250,0.1);
+      color: var(--purple);
+      border: 1px solid rgba(167,139,250,0.2);
+    }
+
+    .state-box {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      padding: 60px 20px;
+      color: var(--muted);
+      text-align: center;
+    }
+    .state-box svg { opacity: 0.4; }
+    .state-box p { font-size: 14px; }
+
+    .spinner {
+      width: 32px;
+      height: 32px;
+      border: 3px solid var(--surface2);
+      border-top-color: var(--green);
+      border-radius: 50%;
+      animation: spin 0.7s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    .section-heading {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 14px;
+    }
+
+    .section-title { font-family: 'Fira Code', monospace; font-size: 13px; color: var(--muted); }
+    .section-title span { color: var(--text); font-weight: 600; }
+
+    /* Modal */
+    .modal-overlay {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(0,0,0,0.72);
+      backdrop-filter: blur(4px);
+      z-index: 100;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+    .modal-overlay.open { display: flex; }
+
+    .modal {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 28px;
+      max-width: 700px;
+      width: 100%;
+      max-height: 82vh;
+      overflow-y: auto;
+      position: relative;
+    }
+
+    .modal-close {
+      position: absolute;
+      top: 16px;
+      right: 16px;
+      background: none;
+      border: none;
+      color: var(--muted);
+      cursor: pointer;
+      padding: 6px;
+      border-radius: 6px;
+      transition: color var(--transition), background var(--transition);
+      display: flex;
+      align-items: center;
+    }
+    .modal-close:hover { color: var(--text); background: var(--surface2); }
+
+    .modal-key {
+      font-family: 'Fira Code', monospace;
+      font-size: 18px;
+      font-weight: 700;
+      color: var(--green);
+      margin-bottom: 20px;
+      text-shadow: 0 0 12px rgba(34,197,94,0.3);
+      padding-right: 32px;
+    }
+
+    .modal-field { margin-bottom: 16px; }
+    .modal-field-label {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--muted);
+      margin-bottom: 5px;
+    }
+    .modal-field-value {
+      font-size: 14px;
+      color: var(--text);
+      line-height: 1.7;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .modal-field-value.mono {
+      font-family: 'Fira Code', monospace;
+      font-size: 13px;
+      background: var(--bg);
+      padding: 10px 14px;
+      border-radius: 8px;
+      border: 1px solid var(--surface2);
+    }
+
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: var(--bg); }
+    ::-webkit-scrollbar-thumb { background: var(--surface2); border-radius: 3px; }
+    ::-webkit-scrollbar-thumb:hover { background: var(--border); }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+    }
+  </style>
+</head>
+<body>
+
+<nav>
+  <div class="nav-brand">
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <ellipse cx="12" cy="5" rx="9" ry="3"/>
+      <path d="M3 5v14c0 1.66 4.03 3 9 3s9-1.34 9-3V5"/>
+      <path d="M3 12c0 1.66 4.03 3 9 3s9-1.34 9-3"/>
+    </svg>
+    Agent Memory Viewer
+  </div>
+  <div class="nav-actions">
+    <span class="badge" id="status-badge">● connecting</span>
+    <button class="btn btn-primary" onclick="loadAll()" aria-label="Refresh memories">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M21 2v6h-6"/><path d="M3 12a9 9 0 0 1 15-6.7L21 8"/>
+        <path d="M3 22v-6h6"/><path d="M21 12a9 9 0 0 1-15 6.7L3 16"/>
+      </svg>
+      Refresh
+    </button>
+  </div>
+</nav>
+
+<div class="container">
+
+  <div class="stats-bar">
+    <div class="stat-card">
+      <div class="stat-label">Collections</div>
+      <div class="stat-value" id="stat-collections">—</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-label">Total Memories</div>
+      <div class="stat-value" id="stat-total">—</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-label">Showing</div>
+      <div class="stat-value" id="stat-showing">—</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-label">ChromaDB</div>
+      <div class="stat-value" style="font-size:13px;padding-top:6px;font-family:'Fira Code',monospace;">localhost:8000</div>
+    </div>
+  </div>
+
+  <div class="toolbar">
+    <div class="search-wrap">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/>
+      </svg>
+      <input
+        type="search"
+        class="search-input"
+        id="search-input"
+        placeholder="Search by key, value, or tag…"
+        aria-label="Search memories"
+        oninput="filterMemories()"
+      />
+    </div>
+    <select class="filter-select" id="tag-filter" onchange="filterMemories()" aria-label="Filter by tag">
+      <option value="">All tags</option>
+    </select>
+    <select class="filter-select" id="sort-select" onchange="filterMemories()" aria-label="Sort memories">
+      <option value="date-desc">Newest first</option>
+      <option value="date-asc">Oldest first</option>
+      <option value="confidence-desc">Highest confidence</option>
+      <option value="key-asc">Key A→Z</option>
+    </select>
+  </div>
+
+  <div class="main-layout">
+    <aside class="sidebar" aria-label="Collections">
+      <div class="sidebar-title">Collections</div>
+      <div id="collections-list">
+        <div class="state-box" style="padding:20px 0;">
+          <div class="spinner"></div>
+        </div>
+      </div>
+    </aside>
+
+    <main>
+      <div class="section-heading">
+        <div class="section-title">Memories — <span id="active-collection-label">All</span></div>
+        <div class="section-title" id="result-count"></div>
+      </div>
+      <div class="memories-grid" id="memories-grid">
+        <div class="state-box">
+          <div class="spinner"></div>
+          <p>Loading memories…</p>
+        </div>
+      </div>
+    </main>
+  </div>
+
+</div>
+
+<!-- Detail Modal -->
+<div class="modal-overlay" id="modal" role="dialog" aria-modal="true" aria-labelledby="modal-key-title" onclick="handleModalClick(event)">
+  <div class="modal" id="modal-inner">
+    <button class="modal-close" onclick="closeModal()" aria-label="Close detail">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M18 6 6 18M6 6l12 12"/>
+      </svg>
+    </button>
+    <div class="modal-key" id="modal-key-title"></div>
+    <div id="modal-body"></div>
+  </div>
+</div>
+
+<script>
+  const CHROMA = 'http://localhost:8000';
+  const TENANT = 'default_tenant';
+  const DB     = 'default_database';
+
+  let allMemories      = [];
+  let activeCollection = null;
+
+  // ── API ──────────────────────────────────────────────────────────────────
+
+  async function apiFetch(path, opts) {
+    const res = await fetch(CHROMA + path, {
+      headers: { 'Content-Type': 'application/json' },
+      ...opts,
+    });
+    if (!res.ok) throw new Error('HTTP ' + res.status + ': ' + (await res.text()));
+    return res.json();
+  }
+
+  async function getCollections() {
+    return apiFetch('/api/v2/tenants/' + TENANT + '/databases/' + DB + '/collections');
+  }
+
+  async function getRecords(colId) {
+    return apiFetch('/api/v2/tenants/' + TENANT + '/databases/' + DB + '/collections/' + colId + '/get', {
+      method: 'POST',
+      body: JSON.stringify({ limit: 1000, include: ['documents', 'metadatas'] }),
+    });
+  }
+
+  // ── Status badge ─────────────────────────────────────────────────────────
+
+  function setStatus(state) {
+    var badge = document.getElementById('status-badge');
+    badge.className = 'badge ' + state;
+    badge.textContent = state === 'online' ? '● online' : state === 'error' ? '● error' : '● connecting';
+  }
+
+  // ── Load all ─────────────────────────────────────────────────────────────
+
+  async function loadAll() {
+    setStatus('connecting');
+    document.getElementById('memories-grid').innerHTML =
+      '<div class="state-box"><div class="spinner"></div><p>Loading…</p></div>';
+
+    try {
+      var collections = await getCollections();
+      setStatus('online');
+
+      var results = await Promise.all(
+        collections.map(function(col) {
+          return getRecords(col.id)
+            .then(function(data) { return { col: col, data: data }; })
+            .catch(function() { return { col: col, data: { ids: [], documents: [], metadatas: [] } }; });
+        })
+      );
+
+      allMemories = [];
+      results.forEach(function(r) {
+        var col  = r.col;
+        var data = r.data;
+        var ids  = data.ids || [];
+        var docs = data.documents || [];
+        var metas = data.metadatas || [];
+        for (var i = 0; i < ids.length; i++) {
+          var meta = metas[i] || {};
+          var rawTags = meta.tags || '';
+          var tags = rawTags ? rawTags.split(',').map(function(t) { return t.trim(); }).filter(Boolean) : [];
+          allMemories.push({
+            id:             ids[i],
+            collectionId:   col.id,
+            collectionName: col.name,
+            repo:           meta.repo || col.name.replace('agent_memory_', ''),
+            key:            meta.key || ids[i],
+            value:          docs[i] || '',
+            tags:           tags,
+            confidence:     typeof meta.confidence === 'number' ? meta.confidence : 1.0,
+            createdAt:      meta.createdAt || null,
+            updatedAt:      meta.updatedAt || null,
+          });
+        }
+      });
+
+      document.getElementById('stat-collections').textContent = collections.length;
+      document.getElementById('stat-total').textContent = allMemories.length;
+
+      renderSidebar(collections, results);
+      buildTagFilter();
+      filterMemories();
+
+    } catch (err) {
+      setStatus('error');
+      document.getElementById('memories-grid').innerHTML =
+        '<div class="state-box">' +
+        '<svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 8v4m0 4h.01"/></svg>' +
+        '<p><strong>Cannot connect to ChromaDB</strong></p>' +
+        '<p style="font-size:12px;font-family:\'Fira Code\',monospace;color:var(--red)">' + escHtml(err.message) + '</p>' +
+        '<p style="font-size:12px;">Make sure ChromaDB is running on <code style="font-family:\'Fira Code\',monospace">localhost:8000</code></p>' +
+        '</div>';
+    }
+  }
+
+  // ── Sidebar ───────────────────────────────────────────────────────────────
+
+  function renderSidebar(collections, results) {
+    var list = document.getElementById('collections-list');
+    var html = '<div class="collection-item ' + (activeCollection === null ? 'active' : '') +
+      '" onclick="selectCollection(null)" tabindex="0" role="button">' +
+      '<span class="collection-name">all repos</span>' +
+      '<span class="collection-count">' + allMemories.length + '</span>' +
+      '</div>';
+
+    results.forEach(function(r) {
+      var col   = r.col;
+      var count = (r.data.ids || []).length;
+      var short = col.name.replace('agent_memory_', '');
+      var isActive = activeCollection === col.id;
+      html += '<div class="collection-item ' + (isActive ? 'active' : '') +
+        '" onclick="selectCollection(\'' + col.id + '\')" tabindex="0" role="button" title="' + escHtml(col.name) + '">' +
+        '<span class="collection-name">' + escHtml(short) + '</span>' +
+        '<span class="collection-count">' + count + '</span>' +
+        '</div>';
+    });
+
+    list.innerHTML = html;
+
+    list.querySelectorAll('.collection-item').forEach(function(el) {
+      el.addEventListener('keydown', function(e) {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); el.click(); }
+      });
+    });
+  }
+
+  function selectCollection(id) {
+    activeCollection = id;
+    var label = 'All';
+    if (id) {
+      var found = allMemories.find(function(m) { return m.collectionId === id; });
+      label = found ? found.repo : id;
+    }
+    document.getElementById('active-collection-label').textContent = label;
+
+    // Re-render sidebar to update active state
+    var items = document.querySelectorAll('.collection-item');
+    items.forEach(function(el, i) {
+      if (id === null) {
+        el.classList.toggle('active', i === 0);
+      } else {
+        el.classList.toggle('active', el.getAttribute('title') !== null
+          ? el.querySelector('.collection-name').textContent === (allMemories.find(function(m) { return m.collectionId === id; }) || {}).repo
+          : false);
+      }
+    });
+
+    filterMemories();
+  }
+
+  // ── Tag filter ────────────────────────────────────────────────────────────
+
+  function buildTagFilter() {
+    var allTags = [];
+    allMemories.forEach(function(m) {
+      m.tags.forEach(function(t) { if (allTags.indexOf(t) === -1) allTags.push(t); });
+    });
+    allTags.sort();
+    var sel = document.getElementById('tag-filter');
+    var current = sel.value;
+    sel.innerHTML = '<option value="">All tags</option>' +
+      allTags.map(function(t) {
+        return '<option value="' + escHtml(t) + '"' + (t === current ? ' selected' : '') + '>' + escHtml(t) + '</option>';
+      }).join('');
+  }
+
+  // ── Filter + sort + render ────────────────────────────────────────────────
+
+  function filterMemories() {
+    var query = document.getElementById('search-input').value.toLowerCase().trim();
+    var tag   = document.getElementById('tag-filter').value;
+    var sort  = document.getElementById('sort-select').value;
+
+    var filtered = allMemories.filter(function(m) {
+      if (activeCollection && m.collectionId !== activeCollection) return false;
+      if (tag && m.tags.indexOf(tag) === -1) return false;
+      if (query) {
+        var haystack = (m.key + ' ' + m.value + ' ' + m.tags.join(' ')).toLowerCase();
+        if (haystack.indexOf(query) === -1) return false;
+      }
+      return true;
+    });
+
+    filtered.sort(function(a, b) {
+      if (sort === 'date-asc')          return (a.createdAt || '').localeCompare(b.createdAt || '');
+      if (sort === 'date-desc')         return (b.createdAt || '').localeCompare(a.createdAt || '');
+      if (sort === 'confidence-desc')   return b.confidence - a.confidence;
+      if (sort === 'key-asc')           return a.key.localeCompare(b.key);
+      return 0;
+    });
+
+    document.getElementById('stat-showing').textContent = filtered.length;
+    document.getElementById('result-count').textContent = filtered.length + ' result' + (filtered.length !== 1 ? 's' : '');
+
+    var grid = document.getElementById('memories-grid');
+    if (filtered.length === 0) {
+      grid.innerHTML =
+        '<div class="state-box">' +
+        '<svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg>' +
+        '<p>No memories found</p>' +
+        '</div>';
+      return;
+    }
+
+    grid.innerHTML = filtered.map(function(m, idx) {
+      var conf     = m.confidence;
+      var confPct  = Math.round(conf * 100);
+      var confClass = conf >= 0.8 ? 'high' : conf >= 0.5 ? 'mid' : 'low';
+      var tagsHtml = m.tags.map(function(t) { return '<span class="tag">' + escHtml(t) + '</span>'; }).join('');
+      var dateStr  = m.createdAt ? formatDate(m.createdAt) : '';
+      return '<div class="memory-card" onclick="openModal(' + idx + ')" tabindex="0" role="button" aria-label="View memory ' + escHtml(m.key) + '">' +
+        '<div class="memory-header">' +
+          '<div class="memory-key">' + escHtml(m.key) + '</div>' +
+          '<div class="confidence-bar">' +
+            '<div class="confidence-track"><div class="confidence-fill ' + confClass + '" style="width:' + confPct + '%"></div></div>' +
+            confPct + '%' +
+          '</div>' +
+        '</div>' +
+        '<div class="memory-value">' + escHtml(m.value) + '</div>' +
+        '<div class="memory-footer">' +
+          '<div class="tags-wrap">' +
+            '<span class="repo-chip">' + escHtml(m.repo) + '</span>' +
+            tagsHtml +
+          '</div>' +
+          (dateStr ? '<span class="memory-date">' + dateStr + '</span>' : '') +
+        '</div>' +
+        '</div>';
+    }).join('');
+
+    // Keyboard support for cards
+    grid.querySelectorAll('.memory-card').forEach(function(el, i) {
+      el.addEventListener('keydown', function(e) {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); el.click(); }
+      });
+    });
+
+    // Store filtered for modal reference
+    window._filtered = filtered;
+  }
+
+  // ── Modal ─────────────────────────────────────────────────────────────────
+
+  function openModal(idx) {
+    var m = window._filtered[idx];
+    if (!m) return;
+
+    document.getElementById('modal-key-title').textContent = m.key;
+
+    var tagsHtml = m.tags.length
+      ? m.tags.map(function(t) { return '<span class="tag">' + escHtml(t) + '</span>'; }).join(' ')
+      : '<span style="color:var(--muted);font-size:13px">none</span>';
+
+    var conf     = m.confidence;
+    var confPct  = Math.round(conf * 100);
+    var confClass = conf >= 0.8 ? 'high' : conf >= 0.5 ? 'mid' : 'low';
+
+    document.getElementById('modal-body').innerHTML =
+      '<div class="modal-field">' +
+        '<div class="modal-field-label">Value</div>' +
+        '<div class="modal-field-value">' + escHtml(m.value) + '</div>' +
+      '</div>' +
+      '<div class="modal-field">' +
+        '<div class="modal-field-label">Tags</div>' +
+        '<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:4px">' + tagsHtml + '</div>' +
+      '</div>' +
+      '<div class="modal-field">' +
+        '<div class="modal-field-label">Confidence</div>' +
+        '<div style="display:flex;align-items:center;gap:10px;margin-top:4px">' +
+          '<div class="confidence-track" style="width:120px"><div class="confidence-fill ' + confClass + '" style="width:' + confPct + '%"></div></div>' +
+          '<span style="font-family:\'Fira Code\',monospace;font-size:13px;color:var(--text)">' + conf + '</span>' +
+        '</div>' +
+      '</div>' +
+      '<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">' +
+        '<div class="modal-field">' +
+          '<div class="modal-field-label">Repo</div>' +
+          '<div class="modal-field-value mono">' + escHtml(m.repo) + '</div>' +
+        '</div>' +
+        '<div class="modal-field">' +
+          '<div class="modal-field-label">Collection</div>' +
+          '<div class="modal-field-value mono">' + escHtml(m.collectionName) + '</div>' +
+        '</div>' +
+        '<div class="modal-field">' +
+          '<div class="modal-field-label">Created</div>' +
+          '<div class="modal-field-value mono">' + (m.createdAt ? formatDate(m.createdAt) : '—') + '</div>' +
+        '</div>' +
+        '<div class="modal-field">' +
+          '<div class="modal-field-label">Updated</div>' +
+          '<div class="modal-field-value mono">' + (m.updatedAt ? formatDate(m.updatedAt) : '—') + '</div>' +
+        '</div>' +
+      '</div>' +
+      '<div class="modal-field">' +
+        '<div class="modal-field-label">ID</div>' +
+        '<div class="modal-field-value mono" style="font-size:11px;word-break:break-all">' + escHtml(m.id) + '</div>' +
+      '</div>';
+
+    document.getElementById('modal').classList.add('open');
+    document.body.style.overflow = 'hidden';
+  }
+
+  function closeModal() {
+    document.getElementById('modal').classList.remove('open');
+    document.body.style.overflow = '';
+  }
+
+  function handleModalClick(e) {
+    if (e.target === document.getElementById('modal')) closeModal();
+  }
+
+  // Escape key closes modal
+  document.addEventListener('keydown', function(e) {
+    if (e.key === 'Escape') closeModal();
+  });
+
+  // ── Helpers ───────────────────────────────────────────────────────────────
+
+  function escHtml(str) {
+    return String(str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function formatDate(iso) {
+    try {
+      var d = new Date(iso);
+      return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) +
+        ' ' + d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+    } catch (e) {
+      return iso;
+    }
+  }
+
+  // ── Init ──────────────────────────────────────────────────────────────────
+  loadAll();
+</script>
+</body>
+</html>

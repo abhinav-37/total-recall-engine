@@ -1,0 +1,19 @@
+{
+	"mcpServers": {
+		"agent-memory": {
+			"command": "node",
+			"args": ["/Users/apple/Documents/AgentPersistentMemory/dist/MCPServer.js"],
+			"env": {
+				"MEMORY_REPO": "AgentPersistentMemory"
+			},
+			"disabled": false,
+			"alwaysAllow": [
+				"memory_remember",
+				"memory_recall",
+				"memory_get",
+				"memory_forget",
+				"memory_list"
+			]
+		}
+	}
+}

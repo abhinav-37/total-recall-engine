@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Agent Memory Viewer</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+
+<!-- ── Navbar ── -->
+<nav>
+  <div class="nav-brand">
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <ellipse cx="12" cy="5" rx="9" ry="3"/>
+      <path d="M3 5v14c0 1.66 4.03 3 9 3s9-1.34 9-3V5"/>
+      <path d="M3 12c0 1.66 4.03 3 9 3s9-1.34 9-3"/>
+    </svg>
+    Agent Memory Viewer
+  </div>
+  <div class="nav-actions">
+    <span class="badge" id="status-badge">● connecting</span>
+    <button class="btn" id="add-memory-btn" aria-label="Add new memory">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M12 5v14M5 12h14"/>
+      </svg>
+      Add Memory
+    </button>
+    <button class="btn btn-primary" id="refresh-btn" aria-label="Refresh memories">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M21 2v6h-6"/><path d="M3 12a9 9 0 0 1 15-6.7L21 8"/>
+        <path d="M3 22v-6h6"/><path d="M21 12a9 9 0 0 1-15 6.7L3 16"/>
+      </svg>
+      Refresh
+    </button>
+  </div>
+</nav>
+
+<!-- ── Main container ── -->
+<div class="container">
+
+  <!-- Stats bar -->
+  <div class="stats-bar">
+    <div class="stat-card">
+      <div class="stat-label">Collections</div>
+      <div class="stat-value" id="stat-collections">—</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-label">Total Memories</div>
+      <div class="stat-value" id="stat-total">—</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-label">Showing</div>
+      <div class="stat-value" id="stat-showing">—</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-label">ChromaDB</div>
+      <div class="stat-value small">localhost:8000</div>
+    </div>
+  </div>
+
+  <!-- Toolbar -->
+  <div class="toolbar">
+    <div class="search-wrap">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/>
+      </svg>
+      <input
+        type="search"
+        class="search-input"
+        id="search-input"
+        placeholder="Search by key, value, or tag…"
+        aria-label="Search memories"
+      />
+    </div>
+    <select class="filter-select" id="tag-filter" aria-label="Filter by tag">
+      <option value="">All tags</option>
+    </select>
+    <select class="filter-select" id="sort-select" aria-label="Sort memories">
+      <option value="date-desc">Newest first</option>
+      <option value="date-asc">Oldest first</option>
+      <option value="confidence-desc">Highest confidence</option>
+      <option value="key-asc">Key A→Z</option>
+    </select>
+  </div>
+
+  <!-- Main layout: sidebar + content -->
+  <div class="main-layout">
+
+    <!-- Collections sidebar -->
+    <aside class="sidebar" aria-label="Collections">
+      <div class="sidebar-title">Collections</div>
+      <div id="collections-list">
+        <div class="state-box" style="padding:20px 0">
+          <div class="spinner"></div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Memory list -->
+    <main>
+      <div class="section-heading">
+        <div class="section-title">
+          Memories — <span id="active-collection-label">All</span>
+        </div>
+        <div class="section-title" id="result-count"></div>
+      </div>
+      <div class="memories-grid" id="memories-grid">
+        <div class="state-box">
+          <div class="spinner"></div>
+          <p>Loading memories…</p>
+        </div>
+      </div>
+    </main>
+
+  </div>
+</div>
+
+<!-- ── Detail modal ── -->
+<div
+  class="modal-overlay"
+  id="modal"
+  role="dialog"
+  aria-modal="true"
+  aria-labelledby="modal-key-title"
+>
+  <div class="modal">
+    <button class="modal-close" id="modal-close-btn" aria-label="Close detail">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M18 6 6 18M6 6l12 12"/>
+      </svg>
+    </button>
+    <div class="modal-key" id="modal-key-title"></div>
+    <div id="modal-body"></div>
+  </div>
+</div>
+
+<!-- ── Form modal (Create / Edit) ── -->
+<div
+  class="modal-overlay"
+  id="form-modal"
+  role="dialog"
+  aria-modal="true"
+  aria-labelledby="form-modal-title"
+>
+  <div class="modal">
+    <button class="modal-close" id="form-modal-close-btn" aria-label="Close form">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M18 6 6 18M6 6l12 12"/>
+      </svg>
+    </button>
+    <div class="modal-key" id="form-modal-title">Add Memory</div>
+    <div id="form-modal-body"></div>
+  </div>
+</div>
+
+<!-- ── Confirm dialog ── -->
+<div
+  class="modal-overlay"
+  id="confirm-dialog"
+  role="alertdialog"
+  aria-modal="true"
+  aria-labelledby="confirm-message"
+>
+  <div class="modal" style="max-width:420px">
+    <div style="display:flex;gap:14px;align-items:flex-start;margin-bottom:20px">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--red)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex-shrink:0;margin-top:2px">
+        <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/>
+        <line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>
+      </svg>
+      <p id="confirm-message" style="font-size:14px;line-height:1.6;color:var(--text)"></p>
+    </div>
+    <div style="display:flex;justify-content:flex-end;gap:10px">
+      <button class="btn" id="confirm-cancel">Cancel</button>
+      <button class="btn" id="confirm-ok" style="background:var(--red);border-color:var(--red);color:#fff">Delete</button>
+    </div>
+  </div>
+</div>
+
+<!-- ── Toast ── -->
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+<!-- ── JS modules ── -->
+<script type="module" src="app.js"></script>
+
+</body>
+</html>
