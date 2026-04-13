@@ -20,8 +20,7 @@ import { AgentMemory } from "./memory.js";
 
 // ── Boot memory (repo = current working directory name) ───────────────────────
 const repo = process.env.MEMORY_REPO ?? process.cwd().split("/").at(-1) ?? "default";
-const sharedRepo = process.env.MEMORY_SHARED_REPO ?? "vutto";
-const mem = new AgentMemory({ repo, sharedRepo });
+const mem = new AgentMemory({ repo });
 
 let ready = false;
 const initPromise = mem.init().then(() => { ready = true; });
@@ -150,7 +149,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       }
 
       case "memory_recall": {
-        const hits = await mem.recallAll(
+        const hits = await mem.recall(
           args.query as string,
           args.tags as string[] | undefined
         );
@@ -169,7 +168,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       }
 
       case "memory_get": {
-        const entry = await mem.getAll(args.key as string);
+        const entry = await mem.get(args.key as string);
         if (!entry) {
           return {
             content: [{ type: "text", text: `No memory found for key "${args.key}"` }],
@@ -186,14 +185,14 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       }
 
       case "memory_forget": {
-        await mem.forgetAll(args.key as string);
+        await mem.forget(args.key as string);
         return {
           content: [{ type: "text", text: `Forgotten: "${args.key}"` }],
         };
       }
 
       case "memory_list": {
-        const entries = await mem.listAll(args.tag as string | undefined);
+        const entries = await mem.list(args.tag as string | undefined);
         if (entries.length === 0) {
           return { content: [{ type: "text", text: "No memories stored yet." }] };
         }

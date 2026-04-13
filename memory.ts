@@ -4,6 +4,10 @@
  * Vector memory store for a coding agent.
  * Uses ChromaDB (local, no server) + @xenova/transformers for embeddings.
  *
+ * All memories live in a single global collection. The `repo` field is stored
+ * as metadata so memories can be attributed to a project, but all queries
+ * search globally across every repo.
+ *
  * Install:
  *   npm install chromadb chromadb-default-embed @xenova/transformers
  *
@@ -21,6 +25,10 @@ import { pipeline, FeatureExtractionPipeline } from "@xenova/transformers";
 import * as crypto from "crypto";
 import * as path from "path";
 import * as os from "os";
+
+// ─── Constants ────────────────────────────────────────────────────────────────
+
+const GLOBAL_COLLECTION_NAME = "agent_memory";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -40,10 +48,8 @@ export interface RecallResult extends MemoryEntry {
 }
 
 export interface AgentMemoryOptions {
-  /** Repo name used to namespace memories (default: "default") */
+  /** Repo name stored as metadata on new memories (default: "default") */
   repo?: string;
-  /** A shared/global repo whose memories are always included in list & recall (default: "vutto") */
-  sharedRepo?: string;
   /** Where ChromaDB persists data (default: ~/.agent-memory) */
   persistPath?: string;
   /** Embedding model from HuggingFace (default: all-MiniLM-L6-v2) */
@@ -60,28 +66,21 @@ export class AgentMemory {
   private embedder!: FeatureExtractionPipeline;
 
   private repo: string;
-  private sharedRepo: string;
   private persistPath: string;
   private model: string;
   private topK: number;
-  private collectionName: string;
-  private sharedCollectionName: string;
 
   constructor(opts: AgentMemoryOptions = {}) {
     this.repo = opts.repo ?? "default";
-    this.sharedRepo = opts.sharedRepo ?? "vutto";
     this.persistPath =
       opts.persistPath ?? path.join(os.homedir(), ".agent-memory");
     this.model = opts.model ?? "Xenova/all-MiniLM-L6-v2";
     this.topK = opts.topK ?? 5;
-    // One ChromaDB collection per repo so memories are namespaced
-    this.collectionName = `agent_memory_${this.repo.replace(/[^a-z0-9]/gi, "_")}`;
-    this.sharedCollectionName = `agent_memory_${this.sharedRepo.replace(/[^a-z0-9]/gi, "_")}`;
   }
 
   /**
    * Must be called once before any other method.
-   * Initialises the embedding model and ChromaDB collection.
+   * Initialises the embedding model and the single global ChromaDB collection.
    */
   async init(): Promise<void> {
     // Load embedding pipeline (downloads model on first run, cached after)
@@ -94,13 +93,13 @@ export class AgentMemory {
     });
 
     this.collection = await this.client.getOrCreateCollection({
-      name: this.collectionName,
+      name: GLOBAL_COLLECTION_NAME,
       metadata: { "hnsw:space": "cosine" },
     });
 
     const count = await this.collection.count();
     console.log(
-      `[memory] Ready — collection "${this.collectionName}" (${count} entries)`
+      `[memory] Ready — collection "${GLOBAL_COLLECTION_NAME}" (${count} entries, repo: ${this.repo})`
     );
   }
 
@@ -109,7 +108,7 @@ export class AgentMemory {
   /**
    * Store or update a memory.
    *
-   * If a memory with the same `key` already exists in this repo,
+   * If a memory with the same `key` already exists (globally),
    * it is replaced (upsert). This keeps the store clean.
    *
    * @param key       Short identifier, e.g. "auth_pattern"
@@ -167,7 +166,7 @@ export class AgentMemory {
       ],
     });
 
-    console.log(`[memory] Stored: "${key}"`);
+    console.log(`[memory] Stored: "${key}" (repo: ${this.repo})`);
     return entry;
   }
 
@@ -175,46 +174,16 @@ export class AgentMemory {
    * Forget a specific memory by key.
    */
   async forget(key: string): Promise<void> {
-    await this.collection.delete({ ids: [this.idForKey(key)] });
+    const id = this.idForKey(key);
+    await this.collection.delete({ ids: [id] });
     console.log(`[memory] Forgotten: "${key}"`);
-  }
-
-  /**
-   * Forget a memory by key, searching current repo first then shared repo.
-   */
-  async forgetAll(key: string): Promise<void> {
-    // Try current repo first
-    const localId = this.idForKey(key);
-    const localResult = await this.collection.get({ ids: [localId] });
-    if (localResult.ids.length > 0) {
-      await this.collection.delete({ ids: [localId] });
-      console.log(`[memory] Forgotten: "${key}" from repo "${this.repo}"`);
-      return;
-    }
-
-    // If current repo IS the shared repo, nothing more to do
-    if (this.collectionName === this.sharedCollectionName) {
-      console.log(`[memory] Key "${key}" not found in any collection`);
-      return;
-    }
-
-    // Try shared repo
-    try {
-      const sharedCol = await this.client.getOrCreateCollection({
-        name: this.sharedCollectionName,
-      });
-      const sharedId = this.idForKeyWithRepo(key, this.sharedRepo);
-      await sharedCol.delete({ ids: [sharedId] });
-      console.log(`[memory] Forgotten: "${key}" from shared repo "${this.sharedRepo}"`);
-    } catch {
-      console.log(`[memory] Key "${key}" not found in any collection`);
-    }
   }
 
   // ─── Read ───────────────────────────────────────────────────────────────────
 
   /**
    * Retrieve the most relevant memories for a query using semantic search.
+   * Searches the single global collection (all repos).
    *
    * @param query   Natural language question or code snippet
    * @param filter  Optional tag(s) to restrict results
@@ -248,7 +217,7 @@ export class AgentMemory {
         key: meta.key,
         value: results.documents![0][i] ?? "",
         tags: meta.tags ? meta.tags.split(",") : [],
-        repo: meta.repo,
+        repo: meta.repo ?? this.repo,
         confidence: meta.confidence ?? 1,
         createdAt: meta.createdAt,
         updatedAt: meta.updatedAt,
@@ -258,70 +227,12 @@ export class AgentMemory {
   }
 
   /**
-   * Retrieve the most relevant memories from current repo + shared repo using semantic search.
-   * Merges results from both collections and returns the top K sorted by relevance.
-   */
-  async recallAll(query: string, filter?: string[]): Promise<RecallResult[]> {
-    const embedding = await this.embed(query);
-
-    // Deduplicate: if current repo IS the shared repo, only query once
-    const targetNames = new Set([this.collectionName, this.sharedCollectionName]);
-    let allHits: RecallResult[] = [];
-
-    for (const name of targetNames) {
-      try {
-        const col = await this.client.getOrCreateCollection({ name });
-
-        const whereClause =
-          filter && filter.length > 0
-            ? { tags: { $in: filter.map((t) => t) } }
-            : undefined;
-
-        const results = await col.query({
-          queryEmbeddings: [embedding],
-          nResults: this.topK,
-          where: whereClause as any,
-          include: [
-            IncludeEnum.Metadatas,
-            IncludeEnum.Documents,
-            IncludeEnum.Distances,
-          ],
-        });
-
-        if (!results.ids[0]) continue;
-
-        const hits = results.ids[0].map((id, i) => {
-          const meta = results.metadatas![0][i] as Record<string, any>;
-          return {
-            id,
-            key: meta.key,
-            value: results.documents![0][i] ?? "",
-            tags: meta.tags ? meta.tags.split(",") : [],
-            repo: meta.repo ?? name.replace("agent_memory_", ""),
-            confidence: meta.confidence ?? 1,
-            createdAt: meta.createdAt,
-            updatedAt: meta.updatedAt,
-            score: results.distances![0][i],
-          } satisfies RecallResult;
-        });
-
-        allHits = allHits.concat(hits);
-      } catch {
-        // skip if collection doesn't exist
-      }
-    }
-
-    // Sort by distance (lower = more relevant) and return top K
-    allHits.sort((a, b) => a.score - b.score);
-    return allHits.slice(0, this.topK);
-  }
-
-  /**
    * Fetch a single memory by exact key. Returns null if not found.
    */
   async get(key: string): Promise<MemoryEntry | null> {
+    const id = this.idForKey(key);
     const result = await this.collection.get({
-      ids: [this.idForKey(key)],
+      ids: [id],
       include: [IncludeEnum.Metadatas, IncludeEnum.Documents],
     });
 
@@ -333,7 +244,7 @@ export class AgentMemory {
       key: meta.key,
       value: result.documents![0] ?? "",
       tags: meta.tags ? meta.tags.split(",") : [],
-      repo: meta.repo,
+      repo: meta.repo ?? this.repo,
       confidence: meta.confidence ?? 1,
       createdAt: meta.createdAt,
       updatedAt: meta.updatedAt,
@@ -341,48 +252,8 @@ export class AgentMemory {
   }
 
   /**
-   * Fetch a single memory by exact key, searching current repo first then shared repo.
-   * Returns null if not found in either collection.
-   */
-  async getAll(key: string): Promise<MemoryEntry | null> {
-    // Try current repo first
-    const local = await this.get(key);
-    if (local) return local;
-
-    // If current repo IS the shared repo, no need to search again
-    if (this.collectionName === this.sharedCollectionName) return null;
-
-    // Try shared repo
-    try {
-      const sharedCol = await this.client.getOrCreateCollection({
-        name: this.sharedCollectionName,
-      });
-      const sharedId = this.idForKeyWithRepo(key, this.sharedRepo);
-      const result = await sharedCol.get({
-        ids: [sharedId],
-        include: [IncludeEnum.Metadatas, IncludeEnum.Documents],
-      });
-
-      if (!result.ids.length) return null;
-
-      const meta = result.metadatas![0] as Record<string, any>;
-      return {
-        id: result.ids[0],
-        key: meta.key,
-        value: result.documents![0] ?? "",
-        tags: meta.tags ? meta.tags.split(",") : [],
-        repo: meta.repo ?? this.sharedRepo,
-        confidence: meta.confidence ?? 1,
-        createdAt: meta.createdAt,
-        updatedAt: meta.updatedAt,
-      };
-    } catch {
-      return null;
-    }
-  }
-
-  /**
-   * List all memories in this repo, optionally filtered by tag.
+   * List all memories, optionally filtered by tag.
+   * Searches the single global collection (all repos).
    */
   async list(tag?: string): Promise<MemoryEntry[]> {
     const where = tag ? { tags: { $contains: tag } as any } : undefined;
@@ -398,7 +269,7 @@ export class AgentMemory {
         key: meta.key,
         value: result.documents![i] ?? "",
         tags: meta.tags ? meta.tags.split(",") : [],
-        repo: meta.repo,
+        repo: meta.repo ?? this.repo,
         confidence: meta.confidence ?? 1,
         createdAt: meta.createdAt,
         updatedAt: meta.updatedAt,
@@ -407,85 +278,35 @@ export class AgentMemory {
   }
 
   /**
-   * List memories from current repo + shared repo, optionally filtered by tag.
-   * Deduplicates if current repo IS the shared repo.
-   */
-  async listAll(tag?: string): Promise<MemoryEntry[]> {
-    const targetNames = new Set([this.collectionName, this.sharedCollectionName]);
-    const allEntries: MemoryEntry[] = [];
-
-    for (const name of targetNames) {
-      try {
-        const col = await this.client.getOrCreateCollection({ name });
-        const where = tag ? { tags: { $contains: tag } as any } : undefined;
-        const result = await col.get({
-          where,
-          include: [IncludeEnum.Metadatas, IncludeEnum.Documents],
-        });
-
-        for (let i = 0; i < result.ids.length; i++) {
-          const meta = result.metadatas![i] as Record<string, any>;
-          allEntries.push({
-            id: result.ids[i],
-            key: meta.key,
-            value: result.documents![i] ?? "",
-            tags: meta.tags ? meta.tags.split(",") : [],
-            repo: meta.repo ?? name.replace("agent_memory_", ""),
-            confidence: meta.confidence ?? 1,
-            createdAt: meta.createdAt,
-            updatedAt: meta.updatedAt,
-          });
-        }
-      } catch {
-        // skip if collection doesn't exist
-      }
-    }
-
-    return allEntries;
-  }
-
-  /**
-   * Total number of memories stored in this repo.
+   * Total number of memories stored globally.
    */
   async count(): Promise<number> {
     return this.collection.count();
   }
 
   /**
-   * Delete ALL memories in this repo. Irreversible.
+   * Delete ALL memories globally. Irreversible.
    */
   async clear(): Promise<void> {
-    await this.client.deleteCollection({ name: this.collectionName });
+    await this.client.deleteCollection({ name: GLOBAL_COLLECTION_NAME });
     this.collection = await this.client.getOrCreateCollection({
-      name: this.collectionName,
+      name: GLOBAL_COLLECTION_NAME,
       metadata: { "hnsw:space": "cosine" },
     });
-    console.log(`[memory] Cleared all memories for repo "${this.repo}"`);
+    console.log(`[memory] Cleared all memories`);
   }
 
   // ─── Helpers ────────────────────────────────────────────────────────────────
 
   /**
-   * Build a stable, deterministic ID for a given key in this repo.
-   * Same key + repo always maps to the same ChromaDB document ID,
+   * Build a stable, deterministic ID for a given key.
+   * Same key always maps to the same ChromaDB document ID,
    * enabling safe upserts.
    */
   private idForKey(key: string): string {
     return crypto
       .createHash("sha256")
-      .update(`${this.repo}:${key}`)
-      .digest("hex")
-      .slice(0, 32);
-  }
-
-  /**
-   * Build a stable, deterministic ID for a given key in a specific repo.
-   * Used when looking up keys in the shared repo collection.
-   */
-  private idForKeyWithRepo(key: string, repo: string): string {
-    return crypto
-      .createHash("sha256")
-      .update(`${repo}:${key}`)
+      .update(key)
       .digest("hex")
       .slice(0, 32);
   }
